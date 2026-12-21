@@ -1,0 +1,10 @@
+node_modules/
+.env
+*.log
+.muse-qq-bridge/
+
+*.sqlite*
+credentials.json
+owner.json
+session.json
+*.zip
