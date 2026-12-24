@@ -49,20 +49,26 @@ async function scan() {
 }
 export async function main(args=process.argv.slice(2)) {
   const [cmd,opt,...rest]=args;
-  if(!cmd || cmd==='--help'){console.log('setup --qr | setup --manual | bind | run | status | disconnect --yes');return;}
+  if(!cmd || cmd==='--help'){console.log('setup --qr | setup --manual | bind | status | disconnect --yes  (常驻网关: node src/bridge.mjs run)');return;}
   if(rest.length || !['setup','bind','run','status','disconnect'].includes(cmd) ||
       (cmd==='setup' ? !['--qr','--manual'].includes(opt) : cmd==='disconnect' ? opt!=='--yes' : opt!==undefined)) throw new Error('命令参数无效。请运行 --help。');
   const store=createStore();
   if(cmd==='status'){
     const c=store.get('credentials'), o=store.get('owner');
-    console.log(JSON.stringify({qqConfigured:!!c,ownerBound:!!o && o.appId===c?.appId,dotConnected:false}));
+    console.log(JSON.stringify({qqConfigured:!!c,ownerBound:!!o && o.appId===c?.appId}));
     return;
   }
   const unlock=store.lock();
   try {
     if(cmd==='disconnect'){
-      for(const k of ['credentials','owner','session','delivery'])store.del(k);
-      console.log('本地配置已移除。若需使腾讯凭据失效，请在 QQ 开放平台轮换密钥。');return;
+      for(const k of ['credentials','owner','session','delivery','groups','group-bind','channels','dms','channel-bind','dm-bind'])store.del(k);
+      const {rmSync,readdirSync}=await import('node:fs');const {join}=await import('node:path');const {homedir}=await import('node:os');
+      const stateDir=process.env.DOT_QQ_HOME||join(homedir(),'.muse-qq-bridge');
+      for(const f of ['muse-queue.sqlite','muse-queue.sqlite-wal','muse-queue.sqlite-shm','attachments','audit.log','audit.log.1','gateway.log'])
+        rmSync(join(stateDir,f),{recursive:true,force:true});
+      for(const f of readdirSync(stateDir))
+        if(f.startsWith('muse-queue-backup-'))rmSync(join(stateDir,f),{force:true});
+      console.log('本地配置与队列已移除。若需使腾讯凭据失效，请在 QQ 开放平台轮换密钥。');return;
     }
     if(cmd==='setup'){
       if(!process.stdin.isTTY || !process.stdout.isTTY)throw new Error('扫码及手动录入只允许在私有交互式终端进行。');
@@ -73,7 +79,7 @@ export async function main(args=process.argv.slice(2)) {
     if(cmd==='bind' && (!process.stdin.isTTY || !process.stdout.isTTY))throw new Error('主人绑定仅允许在私有交互式终端。');
     const cred=validateCredentials(store.get('credentials'));
     const owner=store.get('owner');
-    if(cmd==='run' && owner?.appId!==cred.appId)throw new Error('未绑定此机器人的主人。请先运行 npm run bind。');
+    if(cmd==='run')throw new Error('常驻网关已迁移：node --import ./proxy-agent.mjs src/bridge.mjs run');
     if(cmd==='bind' && owner)throw new Error('已有主人。若要更换，需在本地断开后重新配置和绑定。');
     const {c,close}=signal(), binding=cmd==='bind'?{code:createBindCode(),started:0,expires:0}:null;
     const bot=new QQBot({...cred,transport:'websocket',baseUrl:official,tokenBaseUrl:official,

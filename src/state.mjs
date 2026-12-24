@@ -33,8 +33,13 @@ export function createStore(dir = process.env.DOT_QQ_HOME || join(homedir(), '.m
     let fd;
     try { fd = openSync(p, 'wx', 0o600); }
     catch (e) { if (e.code !== 'EEXIST') throw e; throw new Error('已有实例或残留锁。确认没有进程后再移除 gateway.lock。'); }
-    try { writeFileSync(fd, String(process.pid)); } finally { closeSync(fd); }
-    return () => unlinkSync(p);
+    const token = process.pid + ':' + randomUUID();
+    try { writeFileSync(fd, token); } finally { closeSync(fd); }
+    // Only remove the lock if it is still ours: a stale-lock cleanup may
+    // have replaced it with a new instance's lock, which must survive.
+    return () => {
+      try { if (readFileSync(p, 'utf8') === token) unlinkSync(p); } catch { /* already gone */ }
+    };
   };
   return {get,put,del,lock};
 }

@@ -1,0 +1,44 @@
+# Muse QQ Bridge gateway — ALTERNATIVE deployment, NOT currently in use.
+#
+# Production today: the Muse hook keeps the gateway alive via
+# deploy/start-gateway.sh, inheriting the hook runtime's proxy environment
+# (no proxy credential is ever written to disk). Do not enable this unit
+# alongside the hook: both would fight over the gateway lock.
+#
+# If you ever switch to systemd (user unit: ~/.config/systemd/user/), you
+# must first create ~/.muse-qq-bridge/proxy.env (mode 600) containing the
+# egress proxy, e.g.:
+#   HTTPS_PROXY=http://user:pass@proxy-host:port
+#   NO_PROXY=localhost,127.0.0.1
+#   NODE_USE_ENV_PROXY=1
+# Without it the gateway cannot reach Tencent from this network. The
+# --import below installs the CONNECT tunnel agent for the SDK's WebSocket
+# (which ignores HTTPS_PROXY); fetch uses NODE_USE_ENV_PROXY.
+[Unit]
+Description=Muse QQ Bridge gateway
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+WorkingDirectory=/home/hatch/workspace/muse-qq-bridge
+Environment=HOME=/home/hatch
+EnvironmentFile=-/home/hatch/.muse-qq-bridge/proxy.env
+# Keep the SDK agent patch applied across npm ci / SDK upgrades (idempotent).
+ExecStartPre=/usr/bin/node /home/hatch/workspace/muse-qq-bridge/deploy/patch-sdk.mjs
+ExecStart=/usr/bin/node --import ./proxy-agent.mjs src/bridge.mjs run
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=15
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/home/hatch/.muse-qq-bridge /home/hatch/workspace/muse-qq-bridge/node_modules
+MemoryMax=512M
+
+[Install]
+WantedBy=default.target

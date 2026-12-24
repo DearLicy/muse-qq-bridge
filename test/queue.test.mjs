@@ -15,22 +15,24 @@ function setup(t) {
  const db=openQueue(p,{now:()=>at});
  const other=openQueue(p,{now:()=>at});
  t.after(()=>{db.close();other.close();});
- return {dir,db,other,wait:ms=>at+=ms,event:(messageId,content='hello',extra={})=>({kind:'c2c',rawEventType:'C2C_MESSAGE_CREATE',author:{id:'owner'},messageId,content,timestamp:new Date(at).toISOString(),...extra})};
+ const nextReal=(d,a='app',peer='owner')=>{let j;while((j=d.next(a,peer))&&j.kind==='typing')d.finish(a,peer,j,'sent');return j;};
+ return {dir,db,other,nextReal,wait:ms=>at+=ms,event:(messageId,content='hello',extra={})=>({kind:'c2c',rawEventType:'C2C_MESSAGE_CREATE',author:{id:'owner'},messageId,content,timestamp:new Date(at).toISOString(),...extra})};
 }
-test('owner gate, attachment rejection and duplicates do not feed Muse',t=>{
+test('owner gate, attachments accepted, duplicates do not feed Muse',t=>{
  const {db,event,wait}=setup(t);
  assert.equal(db.enqueue('app','owner',event('01','bad',{author:{id:'stranger'}})),false);
  assert.equal(db.enqueue('app','owner',event('01','bad',{kind:'group'})),false);
- assert.equal(db.enqueue('app','owner',event('01','bad',{attachments:[{}]})),false);
- assert.equal(db.enqueue('app','owner',event('01')),true);
- assert.equal(db.enqueue('app','owner',event('01')),false);
+ assert.equal(db.enqueue('app','owner',event('01','bad',{attachments:[{content_type:'image/png',path:'/tmp/x.png'}]})),true);
+ assert.equal(db.enqueue('app','owner',event('01','bad')),false);
+ assert.equal(db.enqueue('app','owner',event('02')),true);
+ assert.equal(db.enqueue('app','owner',event('02')),false);
  assert.equal(db.claim('app','owner'),null);
  wait(1000);
  assert.equal(db.claim('wrongapp','owner'),null);
- assert.deepEqual(db.claim('app','owner').messages,['hello']);
+ const claimed=db.claim('app','owner');assert.equal(claimed.messages.length,2);assert.equal(claimed.messages[1],'hello');assert.equal(claimed.attachments[0].path,'/tmp/x.png');
 });
 test('transactional merge, owner-scoped claim, durable outbox and at most one send attempt',t=>{
- const {db,other,event,wait}=setup(t);
+ const {db,other,event,wait,nextReal}=setup(t);
  db.enqueue('app','owner',event('a','1'));db.enqueue('app','owner',event('b','2'));wait(1000);
  assert.equal(db.wake('app','owner'),true);
  assert.equal(other.wake('app','owner'),false);
@@ -40,27 +42,27 @@ test('transactional merge, owner-scoped claim, durable outbox and at most one se
  assert.equal(db.reply('app','wrong',job.batch,'bad'),false);
  assert.equal(db.reply('app','owner',job.batch,'答复'),true);
  assert.equal(db.reply('app','owner',job.batch,'repeat'),false);
- const outgoing=other.next('app','owner');
- assert.equal(outgoing.id,'b');assert.equal(outgoing.answer,'答复');
- assert.equal(db.next('app','owner'),null);
+ const outgoing=nextReal(other);
+ assert.equal(outgoing.id,'a');assert.equal(outgoing.seq,2);assert.equal(outgoing.answer,'答复');
+ assert.equal(nextReal(db),null);
  db.finish('app','owner',outgoing,'uncertain');
- assert.equal(db.counts('app','owner').uncertain,1);
- assert.equal(db.next('app','owner'),null);
+ assert.equal(db.outboxCounts('app').uncertain,1);
+ assert.equal(nextReal(db),null);
 });
-test('lease expiry restores batch, rejects late worker, and drops stale QQ anchors',t=>{
+test('lease expiry restores batch, rejects reclaimed worker, and drops stale QQ anchors',t=>{
  const {db,event,wait}=setup(t);
  db.enqueue('app','owner',event('a'));wait(1000);
  const lost=db.claim('app','owner');
  wait(180_001);
- assert.equal(db.reply('app','owner',lost.batch,'late'),false);
  const recovered=db.claim('app','owner');
  assert.notEqual(lost.batch,recovered.batch);
+ assert.equal(db.reply('app','owner',lost.batch,'late'),false);
  assert.equal(db.reply('app','owner',recovered.batch,'saved'),true);
  wait(50*60_000);
  assert.equal(db.next('app','owner'),null);
 });
 test('Muse hook path emits only wake metadata and hands a protected batch to the CLI',t=>{
- const {db,event,dir}=setup(t);
+ const {db,event,dir,nextReal}=setup(t);
  const store=createStore(dir);
  store.put('credentials',{appId:'1234',appSecret:'synthetic-fixture'});
  store.put('owner',{appId:'1234',openid:'owner'});
@@ -83,34 +85,34 @@ test('Muse hook path emits only wake metadata and hands a protected batch to the
  const reply=spawnSync(process.execPath,['src/bridge.mjs','reply',job.batch],{env,input:'一条回复',encoding:'utf8'});
  assert.equal(reply.status,0);
  assert.equal(reply.stdout.trim(),'queued_for_qq');
- const outgoing=db.next('1234','owner');assert.equal(outgoing.id,'sample');assert.equal(outgoing.answer,'一条回复');
+ const outgoing=nextReal(db,'1234','owner');assert.equal(outgoing.id,'sample');assert.equal(outgoing.answer,'一条回复');
 });
 test('QQ status and cancellation are local controls; late Muse reply stays blocked',t=>{
- const {db,event,wait}=setup(t);
+ const {db,event,wait,nextReal}=setup(t);
  db.enqueue('app','owner',event('w','工作'));wait(1000);
  const job=db.claim('app','owner');
  assert.equal(db.enqueue('app','owner',event('s','/status')),true);
  assert.equal(db.enqueue('app','owner',event('c','/cancel')),true);
  assert.equal(db.enqueue('app','owner',event('c','/cancel')),false);
  assert.equal(db.reply('app','owner',job.batch,'不应发送'),false);
- const s=db.next('app','owner');assert.match(s.answer,/Muse 正处理 1/);
- const c=db.next('app','owner');assert.match(c.answer,/已取消最近一批/);
+ const s=nextReal(db);assert.match(s.answer,/Muse 正处理 1/);
+ const c=nextReal(db);assert.match(c.answer,/已取消最近一批/);
  assert.equal(db.counts('app','owner').cancelled,1);
  assert.equal(db.claim('app','owner'),null);
 });
 test('explicit rate limit backs off within window; after three tries fails without replay',t=>{
- const {db,event,wait}=setup(t);
+ const {db,event,wait,nextReal}=setup(t);
  db.enqueue('app','owner',event('w'));wait(1000);
  const j=db.claim('app','owner');assert.equal(db.reply('app','owner',j.batch,'回复'),true);
- let x=db.next('app','owner');
+ let x=nextReal(db);
  assert.equal(x.attempt,1);
  assert.equal(db.finish('app','owner',x,'limited'),'retry');
- wait(4999);assert.equal(db.next('app','owner'),null);
- wait(1);x=db.next('app','owner');assert.equal(x.attempt,2);assert.equal(x.answer,'回复');
+ wait(4999);assert.equal(nextReal(db),null);
+ wait(1);x=nextReal(db);assert.equal(x.attempt,2);assert.equal(x.answer,'回复');
  assert.equal(db.finish('app','owner',x,'limited'),'retry');
- wait(10000);x=db.next('app','owner');assert.equal(x.attempt,3);
+ wait(10000);x=nextReal(db);assert.equal(x.attempt,3);
  assert.equal(db.finish('app','owner',x,'limited'),'failed');
- assert.equal(db.next('app','owner'),null);
+ assert.equal(nextReal(db),null);
 });
 test('local connection status cannot report an abandoned heartbeat as online',t=>{
  const {db,other,wait}=setup(t);

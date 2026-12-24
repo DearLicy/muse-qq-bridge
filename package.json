@@ -1,1 +1,29 @@
-{"name":"muse-qq-bridge","version":"0.2.0","private":true,"type":"module","engines":{"node":">=22.13"},"scripts":{"start":"node src/bridge.mjs run","test":"node --test","setup":"node src/cli.mjs setup","bind":"node src/cli.mjs bind","status":"node src/bridge.mjs status"},"dependencies":{"@tencent-connect/qqbot-nodejs":"1.1.0"},"optionalDependencies":{"@tencent-connect/qqbot-connector":"1.2.0"},"devDependencies":{"ws":"8.23.4"}}
+{
+  "name": "muse-qq-bridge",
+  "version": "2.5.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node src/bridge.mjs run",
+    "test": "node --test",
+    "setup": "node src/cli.mjs setup",
+    "bind": "node src/cli.mjs bind",
+    "status": "node src/bridge.mjs status",
+    "push": "node src/bridge.mjs push",
+    "menu": "node src/bridge.mjs menu",
+    "panel-task": "node muse/panel-refresh.mjs",
+    "group-bind": "node src/bridge.mjs group-bind"
+  },
+  "dependencies": {
+    "@tencent-connect/qqbot-nodejs": "1.1.0"
+  },
+  "optionalDependencies": {
+    "@tencent-connect/qqbot-connector": "1.2.0"
+  },
+  "devDependencies": {
+    "ws": "8.23.4"
+  }
+}
